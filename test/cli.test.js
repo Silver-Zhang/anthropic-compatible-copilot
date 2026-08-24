@@ -7,6 +7,8 @@ const {
   planCliEnv,
   formatEnvSnippet,
   cliSiblingModels,
+  cliStartCommand,
+  CLI_LAUNCH_ARGS,
   readCliState,
   KEY_PLACEHOLDER,
   CLI_STATE_ENABLED,
@@ -159,21 +161,29 @@ test("capabilities that stay behind in the extension are reported", () => {
   assert.ok(warnings.some((w) => w.includes("copilot --model")));
 });
 
-test("siblings are the models one --model away, deduped across efforts", () => {
+test("only entries with the same full CLI connection can be restarted via --model", () => {
   const relay = { name: "relay", baseUrl: "https://gw.example.com" };
   const other = { name: "other", baseUrl: "https://other.example.com" };
   const entries = [
-    entryFor(relay, { id: "gpt-5" }, "chat-completions", "low"),
-    entryFor(relay, { id: "gpt-5" }, "chat-completions", "high"),
-    entryFor(relay, { id: "gpt-5-mini" }, "chat-completions"),
-    // a different wire api needs different variables, so not reachable
-    entryFor(relay, { id: "o4" }, "responses"),
-    // a different gateway needs a different base url and key
-    entryFor(other, { id: "claude" }, "chat-completions"),
+    entryFor(relay, { id: "gpt-5", maxInputTokens: 128000, maxOutputTokens: 8000 }, "chat-completions", "low"),
+    // Same model but a distinct effort must remain addressable: --model alone
+    // would otherwise inherit the old COPILOT_AGENT_REASONING_EFFORT.
+    entryFor(relay, { id: "gpt-5", maxInputTokens: 128000, maxOutputTokens: 8000 }, "chat-completions", "high"),
+    entryFor(relay, { id: "gpt-5-mini", maxInputTokens: 128000, maxOutputTokens: 8000 }, "chat-completions"),
+    // These all need different environment variables, so never recommend them.
+    entryFor(relay, { id: "limited", maxInputTokens: 32000, maxOutputTokens: 8000 }, "chat-completions"),
+    entryFor(relay, { id: "alt", url: "https://alt.example.com/v1/chat/completions", maxInputTokens: 128000, maxOutputTokens: 8000 }, "chat-completions"),
+    entryFor(relay, { id: "o4", maxInputTokens: 128000, maxOutputTokens: 8000 }, "responses"),
+    // Even an accidentally identical endpoint is a separate SecretStorage
+    // identity, so it must not inherit relay's API key.
+    entryFor({ ...relay, name: "same-url-other-key" }, { id: "same-url", maxInputTokens: 128000, maxOutputTokens: 8000 }, "chat-completions"),
+    entryFor(other, { id: "claude", maxInputTokens: 128000, maxOutputTokens: 8000 }, "chat-completions"),
   ];
-  assert.deepEqual(cliSiblingModels(entries[0], entries), ["gpt-5-mini"]);
-  assert.deepEqual(cliSiblingModels(entries[2], entries), ["gpt-5"]);
-  assert.deepEqual(cliSiblingModels(entries[3], entries), []);
+  assert.deepEqual(
+    cliSiblingModels(entries[0], entries).map((item) => item.model.id + ":" + item.effort),
+    ["gpt-5:high"]
+  );
+  assert.deepEqual(cliSiblingModels(entries[5], entries), []);
 });
 
 test("the terminal switch is off unless globalState says otherwise", () => {
@@ -225,6 +235,24 @@ test("masking replaces every credential variable, not just the api key", () => {
   assert.ok(formatEnvSnippet(withKey, "bash").includes("sk-real"));
 });
 
+test("masked snippets redact a key even when it is embedded in custom headers", () => {
+  const { env } = planCliEnv(chat({ authHeader: "x-api-key" }, {}), "sk-real");
+  assert.equal(env.COPILOT_PROVIDER_HEADERS, "x-api-key: sk-real");
+  for (const shell of ["bash", "pwsh", "cmd"]) {
+    const snippet = formatEnvSnippet(env, shell, { maskKey: true });
+    assert.equal(snippet.includes("sk-real"), false, shell);
+    assert.ok(snippet.includes("x-api-key: " + KEY_PLACEHOLDER), shell);
+  }
+});
+
+test("restart commands retain every selected effort and launch filters secrets", () => {
+  assert.equal(
+    cliStartCommand(entryFor({}, { id: "gpt-5" }, "chat-completions", "high")),
+    "copilot --model gpt-5 --effort high"
+  );
+  assert.ok(CLI_LAUNCH_ARGS.some((arg) => arg.includes("COPILOT_PROVIDER_API_KEY")));
+  assert.ok(CLI_LAUNCH_ARGS.some((arg) => arg.includes("COPILOT_PROVIDER_HEADERS")));
+});
 test("entries straight out of enumerateModels are accepted unchanged", () => {
   // Guards against provider.js and cli.js drifting apart on the entry shape.
   const Module = require("node:module");

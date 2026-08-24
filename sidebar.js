@@ -4,10 +4,25 @@ const vscode = require("vscode");
 const { getProviders } = require("./provider");
 const { readCliState } = require("./cli");
 
+function esc(value) {
+  return String(value === undefined || value === null ? "" : value).replace(
+    /[&<>"']/g,
+    (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char])
+  );
+}
+
 class SidebarProvider {
   constructor(context) {
     this.context = context;
     this.view = undefined;
+    // Persistent intent and current injected state are deliberately separate:
+    // a missing key must never look like an active terminal redirect.
+    this.cliStatus = { active: false };
+  }
+
+  setCliStatus(status) {
+    this.cliStatus = status || { active: false };
+    this.refresh();
   }
 
   resolveWebviewView(view) {
@@ -45,15 +60,24 @@ class SidebarProvider {
       `script-src 'nonce-${nonce}'`,
     ].join("; ");
     const cli = readCliState(this.context.globalState);
+    const status = this.cliStatus || { active: false };
     const summary = providerCount
       ? `已连接 <b>${providerCount}</b> 个中转站，共 <b>${modelCount}</b> 个模型。`
       : "还没有添加中转站。";
     // The terminal switch is the one thing worth reaching without opening the
     // manager, so it gets a row here rather than only living in the panel.
+    const cliText = status.active
+      ? `终端 <code>copilot</code> → ${esc(status.entry.name)}`
+      : cli.enabled
+        ? "终端中转尚未生效"
+        : "终端 <code>copilot</code> 走 GitHub 订阅";
+    const cliDetail = !status.active && cli.enabled && status.reason
+      ? `<span class="row-detail">${esc(status.reason)}</span>`
+      : "";
     const cliRow = providerCount
-      ? `<div class="row">
-    <span class="dot${cli.enabled ? " on" : ""}"></span>
-    <span class="row-text">终端 <code>copilot</code> ${cli.enabled ? "走中转站" : "走 GitHub 订阅"}</span>
+      ? `<div class="row${status.active ? " active" : cli.enabled ? " warning" : ""}">
+    <span class="dot${status.active ? " on" : ""}"></span>
+    <span class="row-text">${cliText}${cliDetail}</span>
     <button class="ghost" id="toggle-cli">${cli.enabled ? "关闭" : "开启"}</button>
   </div>`
       : "";
@@ -72,7 +96,9 @@ b{color:var(--vscode-foreground);font-weight:600}
 button{width:100%;padding:7px;border:1px solid var(--vscode-button-border,transparent);border-radius:6px;background:var(--vscode-button-background);color:var(--vscode-button-foreground);cursor:pointer}
 button:hover{background:var(--vscode-button-hoverBackground)}
 .row{display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--vscode-foreground) 10%,transparent)}
+.row.warning .dot{background:var(--vscode-editorWarning-foreground);opacity:1}
 .row-text{flex:1;min-width:0;font-size:12px;color:var(--vscode-descriptionForeground)}
+.row-detail{display:block;margin-top:2px;font-size:10px;line-height:1.4;color:var(--vscode-editorWarning-foreground)}
 .row code{padding:0 3px;border-radius:3px;font-family:var(--vscode-editor-font-family);background:var(--vscode-textCodeBlock-background)}
 .dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--vscode-descriptionForeground);opacity:.45}
 .dot.on{background:var(--vscode-charts-green,#3fb950);opacity:1}

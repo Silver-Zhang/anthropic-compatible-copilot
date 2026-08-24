@@ -52,7 +52,7 @@ let routableModels = [];
  * Collapsed by default: both panels are opt-in tuning, and the provider list is
  * what people come here for. Module-level so a re-render keeps them as they are.
  */
-let panelOpen = { routing: false, cli: false };
+let panelOpen = { routing: false, cli: true };
 /** Copilot CLI card state. The snippet is rendered by the extension host. */
 let cli = {
   enabled: false,
@@ -61,6 +61,7 @@ let cli = {
   snippet: "",
   warnings: [],
   siblings: [],
+  status: { active: false },
 };
 
 function esc(value) {
@@ -482,41 +483,49 @@ function cliHtml() {
   ).join("");
 
   const chosen = routableModels.find((model) => model.pickerId === cli.pickerId);
+  const active = cli.status && cli.status.active === true;
+  const pendingReason = cli.enabled && !active ? cli.status && cli.status.reason : "";
   const badges = [
-    `<span class="badge${cli.enabled ? " ok" : ""}">${cli.enabled ? "终端已接管" : "未启用"}</span>`,
-    cli.enabled && chosen ? `<span class="badge">${esc(chosen.name)}</span>` : "",
+    `<span class="badge${active ? " ok" : cli.enabled ? " warn" : ""}">${active ? "新终端已接管" : cli.enabled ? "尚未生效" : "未启用"}</span>`,
+    active && cli.status.entry ? `<span class="badge">${esc(cli.status.entry.name)}</span>` : "",
   ];
+  const status = pendingReason
+    ? `<p class="cli-status error"><strong>还没有注入到终端：</strong>${esc(pendingReason)}</p>`
+    : active
+      ? `<p class="cli-status ok"><strong>已就绪：</strong>现在新建一个普通 VS Code 终端，输入 <code>copilot</code> 就会使用「${esc(cli.status.entry.name)}」。</p>`
+      : "";
 
   return `<section class="card panel cli ${panelOpen.cli ? "open" : ""}">
   ${panelHeadHtml("cli", "Copilot CLI", badges)}
   <div class="card-body">
-    <p class="muted">终端里的 <code>copilot</code> 是独立进程，看不到 VS Code 里注册的模型。好在它自带 BYOK，认的三种协议和这里配的完全一致，所以 PolyBridge 把中转站翻译成一组环境变量交给它就行。</p>
+    <p class="muted">这是给 <strong>VS Code 当前窗口中新建的普通集成终端</strong>用的：配置一次，之后直接输入 <code>copilot</code>，无需专用终端、shell 配置或手动 export。</p>
 
-    <div class="section">
+    <div class="section cli-steps">
+      <div class="field">
+        <label><span class="step-number">1</span> 选择 CLI 的默认模型</label>
+        <select data-cli="pickerId">${modelPicks}</select>
+        <span class="hint">只列出支持工具调用的模型——Copilot CLI 强制要求工具调用和流式输出。</span>
+      </div>
       <label class="switch${cli.enabled ? " on" : ""}">
         <input type="checkbox" id="cli-enabled" ${cli.enabled ? "checked" : ""}>
         <span class="switch-text">
-          <strong>让 VS Code 终端里的 copilot 走中转站</strong>
-          <span class="hint">打开后，这个窗口新开的每个终端都会自动带上下面这组变量，直接敲 <code>copilot</code> 就行——不用改 shell 配置文件，也不用手动 export。关掉即恢复 GitHub 订阅模型。</span>
+          <strong><span class="step-number">2</span> 让 VS Code 终端里的 copilot 走中转站</strong>
+          <span class="hint">打开后会安全地从 SecretStorage 读取 key，注入给新开的集成终端。关闭后再开新终端，即恢复 GitHub 订阅模型。</span>
         </span>
       </label>
-      <div class="grid">
-        <div class="field">
-          <label>CLI 使用的模型</label>
-          <select data-cli="pickerId">${modelPicks}</select>
-          <span class="hint">只列出支持工具调用的模型——CLI 强制要求工具调用和流式输出。</span>
-        </div>
+      ${status}
+      <div class="cli-terminal-step">
+        <span class="step-number">3</span>
+        <div><strong>新建一个普通 VS Code 终端，然后输入 <code>copilot</code></strong><span class="hint">已经打开的终端不会被修改；必须新开一个。默认 PowerShell、bash、cmd 都可以。</span></div>
       </div>
-      <p class="hint">API key 从 SecretStorage 现取现用，只交给终端进程，不写进任何文件；VS Code 关掉后这组变量随之消失。已经开着的终端要重开一次才会生效。</p>
       <div class="actions routing-actions">
-        <button class="secondary" id="launch-cli">新开一个终端并启动</button>
+        <button class="secondary" id="launch-cli">现在新开一个终端并启动</button>
       </div>
     </div>
 
     <div class="section">
       <div class="section-title"><h3>换模型</h3></div>
-      <p class="hint">CLI 配了自定义 provider 之后模型列表为空，<strong>会话中途的 <code>/model</code> 用不了</strong>。CLI 内部确实有支持多模型和会话内切换的注册表，但只对 SDK 开放，交互式的 <code>copilot</code> 没有任何环境变量、命令行参数或配置项能喂给它。</p>
-      <p class="hint">好在同一个中转站内换模型很便宜：<code>COPILOT_MODEL</code> 只是默认值，<strong>退出后直接运行 <code>copilot --model &lt;模型ID&gt;</code></strong> 就换掉了，环境变量不用重设。换中转站或换协议才需要回到这里重选。</p>
+      <p class="hint">CLI 的原生 <code>/model</code> 在本地 BYOK 模式下没有列表，<strong>不能会话中途切换</strong>。但只要连接配置完全相同，退出当前 CLI 后可以用下方命令重新启动；其他模型请回到上方选择并重新应用，再新开终端。</p>
       <div id="cli-siblings">${cliSiblingsHtml()}</div>
     </div>
 
@@ -549,10 +558,12 @@ function cliHtml() {
 }
 
 function cliSiblingsHtml() {
-  if (!cli.siblings.length) return "";
-  return `<p class="snippet-label">这个中转站里，同一组变量下还能直接切到：</p>
+  if (!cli.siblings.length) {
+    return '<p class="hint">当前没有其他可在同一终端配置下直接重启的模型。</p>';
+  }
+  return `<p class="snippet-label">可直接重新启动为：</p>
   <pre class="snippet">${cli.siblings
-    .map((id) => esc("copilot --model " + id))
+    .map((sibling) => esc(sibling.command))
     .join("\n")}</pre>`;
 }
 
@@ -841,6 +852,7 @@ window.addEventListener("message", (event) => {
       cli.enabled = message.cliState.enabled === true;
       if (message.cliState.pickerId) cli.pickerId = message.cliState.pickerId;
     }
+    cli.status = message.cliStatus || { active: false };
     // Keep the chosen model across saves, but fall back when it was renamed
     // or removed — its picker id embeds the provider and model names.
     if (!routableModels.some((model) => model.pickerId === cli.pickerId)) {

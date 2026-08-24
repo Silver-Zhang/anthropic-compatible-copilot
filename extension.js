@@ -15,6 +15,8 @@ const {
   planCliEnv,
   formatEnvSnippet,
   cliSiblingModels,
+  cliStartCommand,
+  CLI_LAUNCH_ARGS,
   readCliState,
   CLI_STATE_ENABLED,
   CLI_STATE_MODEL,
@@ -195,8 +197,8 @@ function logCliPlan(output, entry, env, warnings) {
   const siblings = cliSiblingModels(entry, enumerateModels());
   if (siblings.length) {
     output.appendLine(
-      "[cli] 同一环境下可直接切换的模型：" +
-        siblings.map((id) => "copilot --model " + id).join("、")
+      "[cli] 同一连接配置下可直接切换的模型：" +
+        siblings.map((sibling) => cliStartCommand(sibling)).join("、")
     );
   }
   for (const warning of warnings) {
@@ -230,10 +232,24 @@ async function applyCliTerminalEnv(context, provider, output) {
   if (!enabled) {
     return { active: false };
   }
+  if (!pickerId) {
+    const reason = "尚未选择 CLI 默认模型，请在 PolyBridge 的 Copilot CLI 卡片中选择。";
+    output.appendLine("[cli] " + reason);
+    return { active: false, reason };
+  }
   const entries = enumerateModels();
-  const entry =
-    entries.find((item) => item.pickerId === pickerId) ||
-    entries.find((item) => item.info.capabilities.toolCalling);
+  const selected = entries.find((item) => item.pickerId === pickerId);
+  if (pickerId && !selected) {
+    const reason = "CLI 选中的模型已被删除或不再支持工具调用，请在 PolyBridge 中重新选择。";
+    output.appendLine("[cli] " + reason);
+    return { active: false, reason };
+  }
+  const entry = selected || entries.find((item) => item.info.capabilities.toolCalling);
+  if (entry && !entry.info.capabilities.toolCalling) {
+    const reason = "CLI 选中的模型不支持工具调用，不能用于 Copilot CLI，请重新选择。";
+    output.appendLine("[cli] " + reason);
+    return { active: false, reason };
+  }
   if (!entry) {
     const reason = "没有可用于 CLI 的模型（需要支持工具调用），终端注入已跳过。";
     output.appendLine("[cli] " + reason);
@@ -291,13 +307,13 @@ async function launchCopilotCli(provider, output, pickerId) {
     env,
   });
   terminal.show();
-  terminal.sendText("copilot");
+  terminal.sendText("copilot " + CLI_LAUNCH_ARGS.join(" "));
   const siblings = cliSiblingModels(entry, enumerateModels());
   vscode.window
     .showInformationMessage(
-      `已启动 Copilot CLI：${entry.info.name}（${entry.provider.name}）` +
+      `已启动单独配置的 Copilot CLI：${entry.info.name}（${entry.provider.name}）` +
         (siblings.length
-          ? `。换模型：退出后在同一终端运行 copilot --model ${siblings[0]}`
+          ? `。同一连接配置换模型：退出后运行 ${cliStartCommand(siblings[0])}`
           : ""),
       "查看注意事项"
     )
@@ -347,6 +363,23 @@ function activate(context) {
   context.subscriptions.push(output);
   const provider = new PolyBridgeProvider(context.secrets, output);
   const sidebar = new SidebarProvider(context);
+  let cliTerminalStatus = { active: false };
+
+  /** Keep the injected environment, manager badge and sidebar state in lockstep. */
+  async function refreshCliTerminalEnv() {
+    const result = await applyCliTerminalEnv(context, provider, output);
+    cliTerminalStatus = {
+      active: !!result.active,
+      reason: result.reason,
+      entry: result.entry && {
+        pickerId: result.entry.pickerId,
+        name: result.entry.info.name,
+        providerName: result.entry.provider.name,
+      },
+    };
+    sidebar.setCliStatus(cliTerminalStatus);
+    return result;
+  }
 
   context.subscriptions.push(
     vscode.lm.registerLanguageModelChatProvider(VENDOR, provider),
@@ -408,7 +441,7 @@ function activate(context) {
       } else if (name) {
         await provider.promptForApiKey(name);
         // A newly stored key may be the one the terminal switch was waiting on.
-        await applyCliTerminalEnv(context, provider, output);
+        await refreshCliTerminalEnv();
       }
     })
   );
@@ -448,13 +481,12 @@ function activate(context) {
     ),
     // Not contributed to the palette: the manager panel and the toggle below
     // call it after they change the state the collection is derived from.
-    vscode.commands.registerCommand("polyBridge.applyCliTerminalEnv", async () => {
-      const result = await applyCliTerminalEnv(context, provider, output);
-      // The sidebar mirrors the switch, so it has to follow every apply — not
-      // just the ones that came from its own button.
-      sidebar.refresh();
-      return result;
-    }),
+    vscode.commands.registerCommand("polyBridge.applyCliTerminalEnv", () =>
+      refreshCliTerminalEnv()
+    ),
+    // Private read-only bridge for ManagerPanel; deliberately absent from the
+    // command palette because users should operate the visible terminal switch.
+    vscode.commands.registerCommand("polyBridge.getCliTerminalStatus", () => cliTerminalStatus),
     vscode.commands.registerCommand(
       "polyBridge.toggleCliTerminalEnv",
       async () => {
@@ -467,8 +499,7 @@ function activate(context) {
           await context.globalState.update(CLI_STATE_MODEL, entry.pickerId);
         }
         await context.globalState.update(CLI_STATE_ENABLED, !enabled);
-        const result = await applyCliTerminalEnv(context, provider, output);
-        sidebar.refresh();
+        const result = await refreshCliTerminalEnv();
         if (!enabled && !result.active) {
           vscode.window.showWarningMessage(
             "Poly Model Bridge: " + (result.reason || "终端注入未能启用。")
@@ -484,8 +515,10 @@ function activate(context) {
     )
   );
 
-  applyCliTerminalEnv(context, provider, output).catch((error) => {
+  refreshCliTerminalEnv().catch((error) => {
     output.appendLine("[cli] 终端注入失败：" + (error && error.message));
+    cliTerminalStatus = { active: false, reason: "终端注入失败，请查看 PolyBridge 输出。" };
+    sidebar.setCliStatus(cliTerminalStatus);
   });
 
   // Same thing from the terminal's `+` dropdown. A profile cannot send input,
@@ -514,7 +547,7 @@ function activate(context) {
           return new vscode.TerminalProfile({
             name: "Copilot CLI · " + session.entry.info.name,
             env: session.env,
-            ...(copilot ? { shellPath: copilot } : {}),
+            ...(copilot ? { shellPath: copilot, shellArgs: CLI_LAUNCH_ARGS } : {}),
           });
         },
       })
@@ -527,7 +560,9 @@ function activate(context) {
         provider.refresh();
         updateStatus();
         // Endpoints and limits feed the terminal variables, so they follow.
-        applyCliTerminalEnv(context, provider, output).catch(() => {});
+        refreshCliTerminalEnv().catch((error) => {
+          output.appendLine("[cli] 配置更新后注入失败：" + (error && error.message));
+        });
       }
     })
   );

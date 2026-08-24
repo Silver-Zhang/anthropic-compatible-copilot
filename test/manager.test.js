@@ -21,6 +21,7 @@ Module._load = function (request, parent, isMain) {
         inspect: () => undefined,
       }) },
       ConfigurationTarget: { Global: 1 },
+      commands: { executeCommand: async () => ({ active: false }) },
       Uri: { joinPath: () => ({}) },
       ViewColumn: { One: 1 },
     };

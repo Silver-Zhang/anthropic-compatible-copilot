@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.2
+
+修正 Copilot CLI 桥接的安全和状态问题，并补上从零开始的中文使用手册：[docs/copilot-cli.md](docs/copilot-cli.md)。
+
+- **普通 VS Code 终端成为清晰的主流程**：在 CLI 卡片选择默认模型、打开开关、再新建一个普通集成终端并输入 `copilot`。卡片改为默认展开的三步操作，不再让 shell 选择器看起来像必要设置。
+- **状态不再报喜不报忧**：缺 API Key、模型被删除 / 不支持工具调用或 VS Code 不支持注入时，开关虽保留用户意图，但标题、侧边栏和卡片会明确显示「尚未生效」及原因。修复了旧版在这种情况下仍声称「终端已接管」的问题。
+- **修复 API Key 进入复制片段的漏洞**：当 OpenAI 兼容网关要求 `x-api-key` 时，旧版会把真实 key 嵌入 `COPILOT_PROVIDER_HEADERS`，而打码逻辑只遮蔽独立环境变量。现在会遮蔽所有位置的相同 key，预览和剪贴板均不会泄露它。
+- 每个扩展启动的 CLI 会话现在传入 Copilot 的 `--secret-env-vars`，让 provider 凭据不再传给 CLI 的工具和 MCP 子进程，并从输出中脱敏。
+- **收紧快捷模型切换**：只有 endpoint、协议、认证/附加头和 token 限制都完全一致的模型，才显示 `copilot --model … [--effort …]` 快捷重启命令。过去仅按中转站名和协议判断，可能错误地继承旧模型的独立 URL、限制或 effort。
+- 更新 README 的 CLI 入口，避免与独立使用手册重复且漂移。
+
 ## 0.7.1
 
 把 0.7.0 的 Copilot CLI 从「选模型 → 按 shell 复制片段 → 自己 export」改成**一个开关**，并修正一处会让自定义请求头静默失效的格式错误。

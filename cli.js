@@ -65,6 +65,26 @@ const SECRET_ENV = new Set([
   "COPILOT_PROVIDER_BEARER_TOKEN",
 ]);
 
+/**
+ * Copilot uses this list to remove provider credentials from tools and MCP
+ * subprocesses, while retaining them for its own upstream client. Keep headers
+ * here too: a gateway may carry a key in x-api-key rather than in the standard
+ * provider credential variables.
+ */
+const CLI_SECRET_ENV_NAMES = [
+  "COPILOT_PROVIDER_API_KEY",
+  "COPILOT_PROVIDER_BEARER_TOKEN",
+  "COPILOT_PROVIDER_HEADERS",
+];
+
+/** Fixed, shell-safe CLI flags appended to every extension-launched session. */
+const CLI_LAUNCH_ARGS = [
+  "--secret-env-vars=" + CLI_SECRET_ENV_NAMES.join(","),
+];
+
+/** Values accepted by the interactive CLI's documented `--effort` flag. */
+const CLI_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
 /** globalState keys backing the "use PolyBridge in VS Code terminals" switch. */
 const CLI_STATE_ENABLED = "cliTerminalEnv";
 const CLI_STATE_MODEL = "cliModel";
@@ -123,6 +143,62 @@ function baseUrlFromEndpoint(endpoint, apiType) {
   }
   const base = endpoint.slice(0, -suffix.length);
   return apiType === "anthropic" ? base.replace(/\/v1$/, "") : base;
+}
+
+/**
+ * Build a credential-free description of a CLI connection. A model can safely
+ * be started with `copilot --model` from an existing terminal only when this
+ * entire shape is equal — otherwise `--model` leaves an endpoint, header,
+ * token limit or wire API from the old model behind.
+ */
+function cliConnectionShape(entry) {
+  const { provider, model, apiType } = entry;
+  const providerType = PROVIDER_TYPES[apiType] || "openai";
+  const endpoint = resolveEndpoint(provider.baseUrl, apiType, model.url);
+  const baseUrl = baseUrlFromEndpoint(endpoint, apiType);
+  // An arbitrary per-model URL cannot be represented by the CLI at all. Its
+  // plan falls back to the provider URL, so describe that same actual route.
+  const fallback = baseUrlFromEndpoint(
+    resolveEndpoint(provider.baseUrl, apiType, undefined),
+    apiType
+  );
+  const adapter = PROTOCOLS[apiType] || PROTOCOLS.anthropic;
+  const authHeader = provider.authHeader || adapter.defaultAuth;
+  const headers = Object.assign({}, provider.extraHeaders || {});
+  if (authHeader !== CLI_DEFAULT_AUTH[providerType] && authHeader === "x-api-key") {
+    // The actual key is deliberately absent; the header's *presence* is what
+    // matters for a compatible CLI session.
+    headers["x-api-key"] = "<provider-api-key>";
+  }
+  const warnings = [];
+  const renderedHeaders = formatHeaders(headers, warnings);
+  return {
+    // A provider name is a stable, credential-free boundary. Two entries might
+    // share an endpoint but still have different saved keys; never recommend
+    // taking one provider's environment to another provider's model.
+    providerName: provider.name,
+    baseUrl: baseUrl === undefined ? fallback : baseUrl,
+    providerType,
+    wireApi: apiType === "responses" ? "responses" : "",
+    authHeader,
+    headers: renderedHeaders,
+    maxPromptTokens: model.maxInputTokens ? String(model.maxInputTokens) : "",
+    maxOutputTokens: model.maxOutputTokens ? String(model.maxOutputTokens) : "",
+  };
+}
+
+function sameCliConnection(left, right) {
+  const leftShape = cliConnectionShape(left);
+  const rightShape = cliConnectionShape(right);
+  return Object.keys(leftShape).every((key) => leftShape[key] === rightShape[key]);
+}
+
+/** Format one restart command, including a selected reasoning effort. */
+function cliStartCommand(entry) {
+  return "copilot --model " + entry.model.id +
+    (entry.effort && CLI_EFFORTS.has(entry.effort)
+      ? " --effort " + entry.effort
+      : "");
 }
 
 /**
@@ -232,28 +308,42 @@ function planCliEnv(entry, apiKey) {
 }
 
 /**
- * Models that can be reached from an already-configured terminal.
+ * Models that can safely be reached from an already-configured terminal.
  *
- * `COPILOT_MODEL` is only the default — the CLI resolves `--model` first and
- * derives `modelId`/`wireModel` from it — so every model on the same gateway
- * that speaks the same protocol is one `copilot --model <id>` away. Anything
- * else needs a different base URL or wire API, which means new variables.
- * Effort variants collapse: they differ only in `COPILOT_AGENT_REASONING_EFFORT`,
- * which `--model` does not touch.
+ * Unlike the old provider-name check, this compares the whole credential-free
+ * connection shape. `--model` only changes the model name; changing endpoints,
+ * headers, protocol or limits requires PolyBridge to inject a new environment.
+ * Effort variants intentionally remain distinct, because the CLI's `--model`
+ * does not reset `COPILOT_AGENT_REASONING_EFFORT`.
  */
+function cliEntryKey(entry) {
+  return entry.pickerId || [entry.provider.name, entry.model.id, entry.effort || ""].join("::");
+}
+
+function canRestartWithCliCommand(current, target) {
+  // With equal effort, omitting --effort faithfully inherits the environment's
+  // existing value — including a gateway-specific custom effort. Otherwise the
+  // target must be one the CLI itself can express on its command line. A target
+  // with no effort cannot clear an existing env var, so it is intentionally not
+  // offered from a selected effort variant.
+  return current.effort === target.effort ||
+    (target.effort && CLI_EFFORTS.has(target.effort));
+}
+
 function cliSiblingModels(entry, entries) {
-  const seen = new Set([entry.model.id]);
+  const seen = new Set([cliEntryKey(entry)]);
   const siblings = [];
   for (const other of entries) {
+    const key = cliEntryKey(other);
     if (
-      other.provider.name !== entry.provider.name ||
-      other.apiType !== entry.apiType ||
-      seen.has(other.model.id)
+      seen.has(key) ||
+      !sameCliConnection(entry, other) ||
+      !canRestartWithCliCommand(entry, other)
     ) {
       continue;
     }
-    seen.add(other.model.id);
-    siblings.push(other.model.id);
+    seen.add(key);
+    siblings.push(other);
   }
   return siblings;
 }
@@ -266,21 +356,37 @@ function escapePowerShell(value) {
   return "'" + String(value).replace(/'/g, "''") + "'";
 }
 
+/** Replace every exact secret occurrence before an env map reaches the clipboard. */
+function redactEnvSecrets(env) {
+  const secrets = [...SECRET_ENV]
+    .map((name) => env[name])
+    .filter((value) => typeof value === "string" && value.length > 0);
+  const redacted = {};
+  for (const [name, rawValue] of Object.entries(env)) {
+    let value = String(rawValue);
+    for (const secret of secrets) {
+      value = value.split(secret).join(KEY_PLACEHOLDER);
+    }
+    redacted[name] = SECRET_ENV.has(name) && rawValue ? KEY_PLACEHOLDER : value;
+  }
+  return redacted;
+}
+
 /**
  * Render the environment as a copy-pasteable snippet.
  *
- * With `maskKey` the credentials are replaced by a placeholder, so the snippet
- * can go to the clipboard — and from there into a chat log, a note or a commit
- * — without carrying the key.
+ * With `maskKey` every occurrence of a provider credential is replaced, even
+ * when a non-standard auth scheme placed it in `COPILOT_PROVIDER_HEADERS`.
  */
 function formatEnvSnippet(env, shell, options) {
   const maskKey = !!(options && options.maskKey);
+  const renderedEnv = maskKey ? redactEnvSecrets(env) : env;
   const lines = [];
   for (const name of ENV_ORDER) {
-    if (env[name] === undefined) {
+    if (renderedEnv[name] === undefined) {
       continue;
     }
-    const value = maskKey && SECRET_ENV.has(name) ? KEY_PLACEHOLDER : env[name];
+    const value = renderedEnv[name];
     if (shell === "bash") {
       lines.push("export " + name + "=" + escapePosix(value));
     } else if (shell === "cmd") {
@@ -297,11 +403,19 @@ function formatEnvSnippet(env, shell, options) {
 module.exports = {
   planCliEnv,
   formatEnvSnippet,
+  redactEnvSecrets,
   baseUrlFromEndpoint,
+  cliConnectionShape,
+  sameCliConnection,
   cliSiblingModels,
+  cliStartCommand,
+  canRestartWithCliCommand,
   readCliState,
   KEY_PLACEHOLDER,
   ENV_ORDER,
+  CLI_SECRET_ENV_NAMES,
+  CLI_LAUNCH_ARGS,
+  CLI_EFFORTS,
   CLI_STATE_ENABLED,
   CLI_STATE_MODEL,
 };

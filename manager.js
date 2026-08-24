@@ -7,6 +7,7 @@ const {
   planCliEnv,
   formatEnvSnippet,
   cliSiblingModels,
+  cliStartCommand,
   readCliState,
   KEY_PLACEHOLDER,
   CLI_STATE_ENABLED,
@@ -230,6 +231,9 @@ class ManagerPanel {
     for (const provider of providers) {
       keyStates[provider.name] = !!(await this.context.secrets.get(keySecretId(provider.name)));
     }
+    const cliStatus = vscode.commands && vscode.commands.executeCommand
+      ? await vscode.commands.executeCommand("polyBridge.getCliTerminalStatus")
+      : { active: false };
     await this.panel.webview.postMessage({
       type: "state",
       providers,
@@ -238,6 +242,7 @@ class ManagerPanel {
       models: this.routableModels(),
       cliShell: process.platform === "win32" ? "pwsh" : "bash",
       cliState: readCliState(this.context.globalState),
+      cliStatus: cliStatus || { active: false },
     });
   }
 
@@ -397,7 +402,10 @@ class ManagerPanel {
       pickerId,
       snippet: formatEnvSnippet(env, shell, { maskKey: true }),
       warnings,
-      siblings: cliSiblingModels(entry, entries),
+      siblings: cliSiblingModels(entry, entries).map((sibling) => ({
+        pickerId: sibling.pickerId,
+        command: cliStartCommand(sibling),
+      })),
     });
   }
 
