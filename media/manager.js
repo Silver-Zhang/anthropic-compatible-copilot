@@ -491,7 +491,7 @@ function cliHtml() {
   ];
   const status = pendingReason
     ? `<p class="cli-status error"><strong>还没有注入到终端：</strong>${esc(pendingReason)}</p>`
-    : active
+    : active && cli.status.entry
       ? `<p class="cli-status ok"><strong>已就绪：</strong>现在新建一个普通 VS Code 终端，输入 <code>copilot</code> 就会使用「${esc(cli.status.entry.name)}」。</p>`
       : "";
 

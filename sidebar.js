@@ -66,7 +66,7 @@ class SidebarProvider {
       : "还没有添加中转站。";
     // The terminal switch is the one thing worth reaching without opening the
     // manager, so it gets a row here rather than only living in the panel.
-    const cliText = status.active
+    const cliText = status.active && status.entry
       ? `终端 <code>copilot</code> → ${esc(status.entry.name)}`
       : cli.enabled
         ? "终端中转尚未生效"
