@@ -590,7 +590,7 @@ function render() {
     ? '<div class="group-title">进阶设置</div>' + routingCard
     : "";
   document.getElementById("cli").innerHTML = providers.length ? cliHtml() : "";
-  document.getElementById("savebar").style.display = providers.length ? "flex" : "none";
+  document.getElementById("savebar").style.display = providers.length || dirty ? "flex" : "none";
   bind();
 }
 
@@ -677,9 +677,11 @@ function bind() {
   document.querySelectorAll(".remove-provider").forEach((button) => {
     button.onclick = () => {
       const provider = providers[Number(button.dataset.p)];
-      if (confirm(`确定删除中转站“${provider.name}”及其所有模型吗？`)) {
-        mutate(() => providers.splice(Number(button.dataset.p), 1));
-      }
+      vscode.postMessage({
+        type: "confirmRemoveProvider",
+        providerName: provider.name,
+        providerIndex: Number(button.dataset.p),
+      });
     };
   });
   document.querySelectorAll(".add-model").forEach((button) => {
@@ -712,6 +714,12 @@ function bind() {
   });
   const emptyAdd = document.getElementById("empty-add");
   if (emptyAdd) emptyAdd.onclick = () => mutate(() => providers.push(defaultProvider()));
+  document.querySelectorAll(".save").forEach((button) => {
+    button.onclick = () => {
+      sync();
+      vscode.postMessage({ type: "save", providers });
+    };
+  });
   bindRouting();
   bindCli();
 }
@@ -828,12 +836,6 @@ function notice(text, isError) {
 
 document.getElementById("add").onclick = () => mutate(() => providers.push(defaultProvider()));
 document.getElementById("raw").onclick = () => vscode.postMessage({ type: "openSettings" });
-document.querySelectorAll(".save").forEach((button) => {
-  button.onclick = () => {
-    sync();
-    vscode.postMessage({ type: "save", providers });
-  };
-});
 
 window.addEventListener("message", (event) => {
   const message = event.data;
@@ -887,6 +889,8 @@ window.addEventListener("message", (event) => {
   } else if (message.type === "saved") {
     dirty = false;
     notice("已保存，模型列表已刷新。");
+  } else if (message.type === "removeProvider") {
+    mutate(() => providers.splice(message.providerIndex, 1));
   } else if (message.type === "error") {
     notice(message.message, true);
   } else if (message.type === "models") {

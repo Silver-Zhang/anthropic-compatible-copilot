@@ -272,6 +272,9 @@ class ManagerPanel {
         case "save":
           await this.save(message.providers);
           break;
+        case "confirmRemoveProvider":
+          await this.confirmRemoveProvider(message.providerName, message.providerIndex);
+          break;
         case "setKey":
           await this.setKey(message.providerName);
           break;
@@ -346,6 +349,20 @@ class ManagerPanel {
     this.chatProvider.refresh();
     this.panel.webview.postMessage({ type: "saved" });
     await this.sendState();
+  }
+
+  async confirmRemoveProvider(providerName, providerIndex) {
+    const name = normalizeString(providerName);
+    if (!name || !Number.isInteger(providerIndex) || providerIndex < 0) {
+      throw new Error("无效的中转站删除请求。");
+    }
+    const confirmed = await vscode.commands.executeCommand(
+      "polyBridge.confirmRemoveProvider",
+      name
+    );
+    if (confirmed === true) {
+      await this.panel.webview.postMessage({ type: "removeProvider", providerIndex });
+    }
   }
 
   async saveRouting(rawRouting) {

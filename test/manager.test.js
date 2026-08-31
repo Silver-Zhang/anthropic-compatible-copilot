@@ -10,6 +10,7 @@ const vm = require("node:vm");
 const Module = require("node:module");
 const originalLoad = Module._load;
 let configuredProviders = [];
+let executeCommand = async () => ({ active: false });
 Module._load = function (request, parent, isMain) {
   if (request === "vscode") {
     return {
@@ -21,7 +22,7 @@ Module._load = function (request, parent, isMain) {
         inspect: () => undefined,
       }) },
       ConfigurationTarget: { Global: 1 },
-      commands: { executeCommand: async () => ({ active: false }) },
+      commands: { executeCommand: (...args) => executeCommand(...args) },
       Uri: { joinPath: () => ({}) },
       ViewColumn: { One: 1 },
     };
@@ -45,6 +46,30 @@ test("manager Webview loads valid local assets", () => {
   assert.match(html, /<script nonce="[^"]+" src="vscode-resource:\/asset"><\/script>/);
   const script = fs.readFileSync(path.join(__dirname, "..", "media", "manager.js"), "utf8");
   assert.doesNotThrow(() => new vm.Script(script, { filename: "manager-webview.js" }));
+  assert.match(script, /function bind\(\)[\s\S]*document\.querySelectorAll\("\.save"\)/);
+  assert.match(script, /type: "confirmRemoveProvider"/);
+  assert.doesNotMatch(script, /confirm\(`确定删除中转站/);
+});
+
+test("manager confirmation delegates to the extension-host command", async () => {
+  const calls = [];
+  const manager = {
+    panel: { webview: { postMessage: async (message) => calls.push(message) } },
+  };
+  const previous = executeCommand;
+  executeCommand = async (command, name) => {
+    calls.push({ command, name });
+    return true;
+  };
+  try {
+    await ManagerPanel.prototype.confirmRemoveProvider.call(manager, "Relay", 0);
+  } finally {
+    executeCommand = previous;
+  }
+  assert.deepEqual(calls, [
+    { command: "polyBridge.confirmRemoveProvider", name: "Relay" },
+    { type: "removeProvider", providerIndex: 0 },
+  ]);
 });
 
 test("manager migrates API Key when a provider is renamed", async () => {
@@ -77,6 +102,33 @@ test("manager migrates API Key when a provider is renamed", async () => {
     models: [],
   }]);
   assert.equal(values.get("polyBridge.apiKey::New Relay"), "secret-value");
+  assert.equal(values.has("polyBridge.apiKey::Old Relay"), false);
+});
+
+test("manager saves an empty provider list and clears removed provider keys", async () => {
+  configuredProviders = [{
+    name: "Old Relay",
+    baseUrl: "https://example.com",
+    apiType: "anthropic",
+    models: [],
+  }];
+  const values = new Map([["polyBridge.apiKey::Old Relay", "secret-value"]]);
+  const manager = {
+    context: {
+      secrets: {
+        get: async (key) => values.get(key),
+        store: async (key, value) => values.set(key, value),
+        delete: async (key) => values.delete(key),
+      },
+      globalState: { get: () => undefined },
+    },
+    chatProvider: { refresh() {} },
+    panel: { webview: { postMessage: async () => {} } },
+    sendState: ManagerPanel.prototype.sendState,
+    routableModels: ManagerPanel.prototype.routableModels,
+  };
+  await ManagerPanel.prototype.save.call(manager, []);
+  assert.deepEqual(configuredProviders, []);
   assert.equal(values.has("polyBridge.apiKey::Old Relay"), false);
 });
 

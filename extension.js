@@ -434,6 +434,21 @@ function activate(context) {
   );
 
   context.subscriptions.push(
+    vscode.commands.registerCommand("polyBridge.confirmRemoveProvider", async (providerName) => {
+      const name = typeof providerName === "string" ? providerName.trim() : "";
+      if (!name) {
+        return false;
+      }
+      const confirmed = await vscode.window.showWarningMessage(
+        `删除中转站“${name}”及其所有模型？保存设置后将同时清除其 API Key。`,
+        { modal: true },
+        "删除"
+      );
+      return confirmed === "删除";
+    })
+  );
+
+  context.subscriptions.push(
     vscode.commands.registerCommand("polyBridge.setApiKey", async () => {
       const name = await pickProvider();
       if (name === "__add__") {
