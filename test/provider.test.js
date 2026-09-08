@@ -30,61 +30,8 @@ Module._load = function (request, parent, isMain) {
 const {
   enumerateModels,
   SEP,
-  isSubagentRequest,
-  resolveSubagentEntry,
 } = require("../provider");
 Module._load = originalLoad;
-
-const TWO_PROVIDERS = [
-  { name: "Main", baseUrl: "https://a.example", models: [{ id: "big" }] },
-  { name: "Cheap", baseUrl: "https://b.example", models: [{ id: "small" }] },
-];
-const AGENTIC = { tools: [{ name: "readFile" }, { name: "runSubagent" }] };
-const DELEGATED = { tools: [{ name: "readFile" }, { name: "editFile" }] };
-
-test("a subagent turn is the agentic request that cannot itself delegate", () => {
-  assert.equal(isSubagentRequest(AGENTIC), false);
-  assert.equal(isSubagentRequest(DELEGATED), true);
-});
-
-test("utility calls carry no tools and are left to chat.utilityModel", () => {
-  assert.equal(isSubagentRequest({ tools: [] }), false);
-  assert.equal(isSubagentRequest({}), false);
-  assert.equal(isSubagentRequest(undefined), false);
-});
-
-test("redirect swaps the upstream model only for delegated turns", () => {
-  configuredProviders = TWO_PROVIDERS;
-  const entries = enumerateModels();
-  const main = entries.find((e) => e.pickerId.startsWith("Main"));
-  const cheap = entries.find((e) => e.pickerId.startsWith("Cheap"));
-
-  configuredSettings = { subagentRedirect: true, subagentModel: cheap.pickerId };
-  assert.equal(resolveSubagentEntry(main, DELEGATED, entries), cheap);
-  assert.equal(resolveSubagentEntry(main, AGENTIC, entries), main);
-});
-
-test("redirect stays off unless explicitly enabled with a target", () => {
-  configuredProviders = TWO_PROVIDERS;
-  const entries = enumerateModels();
-  const main = entries.find((e) => e.pickerId.startsWith("Main"));
-  const cheap = entries.find((e) => e.pickerId.startsWith("Cheap"));
-
-  configuredSettings = { subagentRedirect: false, subagentModel: cheap.pickerId };
-  assert.equal(resolveSubagentEntry(main, DELEGATED, entries), main);
-
-  configuredSettings = { subagentRedirect: true, subagentModel: "" };
-  assert.equal(resolveSubagentEntry(main, DELEGATED, entries), main);
-});
-
-test("a stale target picker id falls back to the inherited model", () => {
-  configuredProviders = TWO_PROVIDERS;
-  const entries = enumerateModels();
-  const main = entries.find((e) => e.pickerId.startsWith("Main"));
-
-  configuredSettings = { subagentRedirect: true, subagentModel: "Deleted::gone::" };
-  assert.equal(resolveSubagentEntry(main, DELEGATED, entries), main);
-});
 
 test("picker ids are printable so they can be written into chat.utilityModel", () => {
   configuredProviders = [{

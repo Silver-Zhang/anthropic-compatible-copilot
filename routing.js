@@ -37,9 +37,6 @@ const KEYS = {
   // PolyBridge's own setting: which model the generated custom agent pins.
   // Not a Copilot setting — it only feeds buildAgentFile().
   subagentModel: "polyBridge.subagentModel",
-  // PolyBridge's own setting: also redirect delegations that never named an
-  // agent, by detecting them in the provider (see provider.isSubagentRequest).
-  subagentRedirect: "polyBridge.subagentRedirect",
 };
 
 const UTILITY_MODES = new Set(["mainAgent", "model", "none", "copilot"]);
@@ -55,7 +52,6 @@ const DEFAULT_ROUTING = {
   executionSubagent: "default",
   searchSubagent: "default",
   subagentModel: "",
-  subagentRedirect: false,
 };
 
 function normalizeRouting(raw) {
@@ -73,7 +69,6 @@ function normalizeRouting(raw) {
     routing.searchSubagent = raw.searchSubagent;
   }
   if (typeof raw.subagentModel === "string") routing.subagentModel = raw.subagentModel;
-  routing.subagentRedirect = raw.subagentRedirect === true;
   return routing;
 }
 
@@ -126,11 +121,6 @@ function planSettings(rawRouting, refFor) {
     key: KEYS.subagentModel,
     value: routing.subagentModel || undefined,
   });
-  writes.push({
-    // Pointless without a target model, so it never survives on its own.
-    key: KEYS.subagentRedirect,
-    value: routing.subagentRedirect && routing.subagentModel ? true : undefined,
-  });
   return writes;
 }
 
@@ -169,7 +159,6 @@ function readRouting() {
     executionSubagent: get(KEYS.executionSubagentModel) === "" ? "inherit" : "default",
     searchSubagent: get(KEYS.searchSubagentModel) === "" ? "inherit" : "default",
     subagentModel: get(KEYS.subagentModel) || "",
-    subagentRedirect: get(KEYS.subagentRedirect) === true,
   };
 }
 

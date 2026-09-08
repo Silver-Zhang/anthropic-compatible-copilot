@@ -386,7 +386,6 @@ function routingHtml() {
   const utilityMode = UTILITY_MODES.find((mode) => mode.value === routing.utility);
   const badges = [
     `<span class="badge${routing.utility === "copilot" ? " warn" : " ok"}">辅助调用：${esc(utilityMode ? utilityMode.label : "未设置")}</span>`,
-    routing.subagentRedirect ? '<span class="badge ok">子 Agent 强制改道</span>' : "",
   ];
 
   return `<section class="card panel routing ${panelOpen.routing ? "open" : ""}">
@@ -444,12 +443,7 @@ function routingHtml() {
           <span class="hint">分别写入 <code>.github/agents/poly-subagent.agent.md</code> 和 <code>.github/copilot-instructions.md</code>。</span>
         </div>
       </div>
-      <div class="grid">
-        <div class="field check-option">
-          <label><input type="checkbox" data-routing="subagentRedirect" ${routing.subagentRedirect ? "checked" : ""}> 强制改道：主 Agent 没点名时也用上面这个模型</label>
-          <span class="hint">上面两个文件只在主 Agent 主动传 <code>agentName</code> 时才生效；不传时 VS Code 会直接继承主会话模型。勾上后，PolyBridge 在发请求前自行识别子 Agent 回合（其工具列表里没有 <code>runSubagent</code>），把上游模型换成你选的那个。<strong>注意 VS Code 界面仍会显示继承来的模型名</strong>，真实去向见 PolyBridge 输出面板。</span>
-        </div>
-      </div>
+      <p class="hint"><strong>PolyBridge 不会根据工具列表猜测请求类型并替换模型。</strong>这能保证上游收到的模型与 VS Code 实际解析并交给扩展的模型一致。若主 Agent 没有点名此 Agent，子 Agent 会按 VS Code 自身规则继承主会话模型。</p>
       <p class="hint">注意：模型调用时如果自己传了 model 参数，优先级高于上面的设置，客户端无法强制拦截——而 VS Code 给模型看的工具说明里写着「vendor 通常是 copilot」，它因此容易选到订阅模型。项目指令就是用来抵消这句提示的。</p>
       <p class="hint">另外，模型名里的「· 中转站名」后缀只在配置了多个中转站时才出现。VS Code 按完整字符串精确匹配，所以<strong>增删中转站之后，请回到这里重新生成上面两个文件</strong>，否则旧名字会匹配不上并悄悄退回主会话模型。</p>
     </div>
@@ -771,7 +765,7 @@ function saveCliState() {
 }
 
 /** Read routing controls back into `routing` without touching provider state. */
-const BOOLEAN_ROUTING_KEYS = new Set(["subagentRedirect"]);
+const BOOLEAN_ROUTING_KEYS = new Set();
 
 function syncRouting() {
   if (!routing) return;

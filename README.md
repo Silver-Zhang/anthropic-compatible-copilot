@@ -121,6 +121,8 @@ Poly Model Bridge 是一个轻量的本地 VS Code 扩展，适用于 Anthropic�
 
 需要注意的是，模型在调用 `runSubagent` 时可以自带 `model` 参数，其优先级高于一切，客户端无法拦截；而 VS Code 给模型看的工具说明里写着 *vendor is usually "copilot"*，模型因此很容易选到订阅模型。「写入项目指令」按钮会在 `.github/copilot-instructions.md` 中生成一段说明来抵消这个倾向——这是引导，不是强制。若要彻底杜绝，可在自定义 Agent 中设置 `agents: []` 关闭子 Agent 能力。
 
+PolyBridge 不会根据请求携带的工具列表猜测它是不是子 Agent，再暗中替换上游模型。VS Code 的公开 API 没有提供可靠的请求类型字段，普通主请求也可能没有 `runSubagent` 工具；使用这种启发式判断会造成界面选择 A、上游实际收到 B。现在扩展保证：**VS Code 交给 PolyBridge 的 picker id 对应哪个模型，请求体就发送哪个模型 ID**。每次请求的两者都会记录在 PolyBridge 输出面板中，便于核对。
+
 由于 VS Code 按完整字符串精确匹配模型名，而「· 中转站名」后缀只在配置了多个中转站时出现，**增删中转站之后请重新生成上述文件**。命令 **Copy Model Reference（复制模型引用名）** 可以随时取到当前的正确写法。
 
 ## 💻 Copilot CLI

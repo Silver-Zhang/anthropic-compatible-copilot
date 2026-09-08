@@ -2,7 +2,7 @@
   "name": "poly-model-bridge",
   "displayName": "Poly Model Bridge for Copilot",
   "description": "Bring third-party models into GitHub Copilot's model picker over Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses protocols — with per-model reasoning effort variants, tool calling and vision.",
-  "version": "0.7.3",
+    "version": "0.7.4",
   "publisher": "silver-zhang",
   "author": {
     "name": "Silver-Zhang"
@@ -123,11 +123,6 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Picker id of the model pinned into the generated `.github/agents/poly-subagent.agent.md`. Set from the manager's **Copilot 路由** panel; VS Code resolves a subagent's model as `runSubagent`'s `model` argument → the custom agent's `model:` frontmatter → the main session's model."
-        },
-        "polyBridge.subagentRedirect": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Send delegated subagent turns to `#polyBridge.subagentModel#` even when the main agent did not name an agent. VS Code has no setting for this: a `runSubagent` call without an `agentName` inherits the main session's model outright. PolyBridge detects the turn by its tool list — core removes the `runSubagent` tool inside a subagent unless `#chat.subagents.allowInvocationsFromSubagents#` is enabled — and swaps the upstream model only. **The chat UI still shows the inherited model name**; the real target is written to the PolyBridge output channel."
         },
         "polyBridge.providers": {
           "type": "array",

@@ -27,54 +27,6 @@ function getProviders() {
   );
 }
 
-/**
- * Whether this request is a delegated subagent turn.
- *
- * VS Code has no setting for the model a `runSubagent` call uses. With no
- * `agentName` argument core calls `resolveSubagentModel(void 0, currentModelId,
- * undefined)`, which returns the main session's model outright, so the request
- * reaches us indistinguishable from the main turn — same picker id, same
- * `requestInitiator` (the Copilot extension either way).
- *
- * The tool list is the one signal that survives. Core disables the runSubagent
- * tool inside a subagent unless `chat.subagents.allowInvocationsFromSubagents`
- * is on, and that setting defaults to false:
- *
- *   let W = F ? S7n : 0;      // F = the setting
- *   let Q = G + 1 <= W;       // false when W is 0
- *   g[zK.Id] = Q;             // runSubagent removed from the subagent's tools
- *
- * So an agentic request that cannot itself delegate is a subagent turn.
- * Deliberately conservative: a request with no tools at all is a utility call
- * (titles, mapCode, summaries), which `chat.utilityModel` already routes, so it
- * is left alone here. If the user turns nested subagents on, the signal
- * disappears and this silently degrades to plain inheritance.
- */
-function isSubagentRequest(options) {
-  const tools = options && options.tools;
-  if (!Array.isArray(tools) || tools.length === 0) {
-    return false;
-  }
-  return !tools.some((tool) => /subagent/i.test((tool && tool.name) || ""));
-}
-
-/**
- * Swap in the configured subagent model for a delegated turn. Returns `entry`
- * unchanged whenever the redirect is off, not applicable, or points at a model
- * that no longer exists — a stale picker id must not break the request.
- */
-function resolveSubagentEntry(entry, options, entries) {
-  const cfg = vscode.workspace.getConfiguration("polyBridge");
-  if (cfg.get("subagentRedirect") !== true) {
-    return entry;
-  }
-  const target = cfg.get("subagentModel");
-  if (!target || target === entry.pickerId || !isSubagentRequest(options)) {
-    return entry;
-  }
-  return entries.find((e) => e.pickerId === target) || entry;
-}
-
 function isSystemRole(role) {
   const sys = vscode.LanguageModelChatMessageRole.System;
   return typeof sys === "number" ? role === sys : role === 3;
@@ -299,14 +251,10 @@ class PolyBridgeProvider {
         "Poly Model Bridge: model not found in settings (was the configuration changed?)."
       );
     }
-    // VS Code still believes this turn runs on `selected`; only the upstream
-    // call is redirected, so the chat UI keeps showing the inherited name.
-    const entry = resolveSubagentEntry(selected, options, entries);
-    if (entry !== selected) {
-      this._output?.appendLine(
-        `[PolyBridge] subagent turn detected: ${selected.pickerId} -> ${entry.pickerId}`
-      );
-    }
+    // Provider invariant: the model id selected by VS Code is the model sent
+    // upstream. Request options (including the available tool list) do not
+    // reliably identify utility or subagent turns and must never rewrite it.
+    const entry = selected;
     const { provider, apiType, effort } = entry;
     this.lastUsed = { providerName: provider.name, modelId: entry.model.id };
     this._onDidUseModel.fire(this.lastUsed);
@@ -368,6 +316,10 @@ class PolyBridgeProvider {
     const headers = Object.assign(
       adapter.headers(apiKey, provider.authHeader || adapter.defaultAuth),
       provider.extraHeaders || {}
+    );
+    this._output?.appendLine(
+      `[request] picker=${model.id}, upstream=${provider.name}/${entry.model.id}, ` +
+        `protocol=${apiType}${effort ? `, effort=${effort}` : ""}`
     );
 
     const ThinkingPart = vscode.LanguageModelThinkingPart;
@@ -466,6 +418,4 @@ module.exports = {
   SEP,
   getProviders,
   enumerateModels,
-  isSubagentRequest,
-  resolveSubagentEntry,
 };

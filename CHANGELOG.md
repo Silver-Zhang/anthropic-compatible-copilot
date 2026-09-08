@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.4
+
+- 修复一个可能导致“界面选择 A、上游实际调用 B”的隐患：移除按工具列表猜测子 Agent 回合并替换上游模型的“强制改道”。VS Code 公开 API 没有可靠的请求类型字段，普通主请求也可能满足旧启发式条件，因此旧逻辑存在误判风险。
+- PolyBridge 现在严格将 VS Code 传入的 picker id 映射到同一个上游模型，不再根据请求选项改写；输出面板新增逐请求的 picker、上游模型、协议和推理档位日志，便于核对。
+
 ## 0.7.3
 
 - 修复管理页点击删除中转站没有反应的问题：删除确认改由扩展宿主显示原生 VS Code 对话框，确认后立即从列表移除。
@@ -54,7 +59,7 @@
 
 根因不在写入，而在生效条件。`.github/agents/poly-subagent.agent.md` 里的 `model:` 只在主 Agent 主动传 `agentName` 时才被读取；不传时 VS Code 走的是 `resolveSubagentModel(void 0, currentModelId, undefined)`，第一个参数写死为空，直接返回主会话模型。而 `runSubagent` 的工具说明只写了「Optional name of a specific agent to invoke. If not provided, uses the current agent.」，并不要求模型点名。
 
-- 新增 `polyBridge.subagentRedirect`（默认关闭）：由 PolyBridge 自行识别子 Agent 回合并改写上游模型，不依赖模型点名，也不修改 VS Code 核心文件。识别依据是工具列表——`chat.subagents.allowInvocationsFromSubagents` 默认为 `false`，因此子 Agent 的工具列表里没有 `runSubagent`。无工具的请求视为辅助调用，交给 `chat.utilityModel`，不在此处改道。
+- 新增 `polyBridge.subagentRedirect`（默认关闭）：由 PolyBridge 自行识别子 Agent 回合并改写上游模型，不依赖模型点名，也不修改 VS Code 核心文件。识别依据是工具列表——`chat.subagents.allowInvocationsFromSubagents` 默认为 `false`，因此子 Agent 的工具列表里没有 `runSubagent`。无工具的请求视为辅助调用，交给 `chat.utilityModel`，不在此处改道。（此启发式功能后来因存在误判风险而移除，见 0.7.4。）
 - 该选项只改上游请求，**VS Code 界面仍显示继承来的模型名**，实际去向记录在 PolyBridge 输出面板。
 - 生成的项目指令改用 Copilot 自身在 skills 提示中使用的 `BLOCKING REQUIREMENT` 句式，原先「优先通过……委派」的措辞过弱。
 - 生成的 Agent `description` 改为声明自己是唯一委派目标——该字段是模型从系统提示的 `<agents>` 列表中选择时唯一可见的依据。
